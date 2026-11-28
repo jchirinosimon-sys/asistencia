@@ -185,7 +185,7 @@ async function authorizedRecords(collection,user,selectedStudentId=null){
     if(collection==='boletas')return records.filter(x=>x.alumnoId===user.personaId&&x.publicada===true);
     if(collection==='calificaciones'){const ids=new Set((await storage.read('boletas')).filter(x=>x.alumnoId===user.personaId&&x.publicada).flatMap(x=>x.referenciasCalificacionIds??[]));return records.filter(x=>x.alumnoId===user.personaId&&ids.has(x.id));}
     if(collection==='horarios'){
-      const groups=await groupsForStudents(new Set([user.personaId]));return records.filter(x=>x.activo!==false&&groups.has(x.grupoId));
+      const groups=await groupsForStudents(new Set([user.personaId]));return records.filter(x=>x.activo!==false&&x.estado!=='borrador'&&groups.has(x.grupoId));
     }
     return records.filter(x=>x.alumnoId===user.personaId);
   }
@@ -198,13 +198,13 @@ async function authorizedRecords(collection,user,selectedStudentId=null){
     if(collection==='mensajes')return records.filter(x=>x.destinatarioUsuarioId===user.id);
     if(['asistencias','faltas','retardos','justificaciones'].includes(collection))return records.filter(x=>ids.has(x.alumnoId)&&(!x.tutorId||x.tutorId===user.personaId));
     if(collection==='horarios'){
-      const groups=await groupsForStudents(ids);return records.filter(x=>x.activo!==false&&groups.has(x.grupoId));
+      const groups=await groupsForStudents(ids);return records.filter(x=>x.activo!==false&&x.estado!=='borrador'&&groups.has(x.grupoId));
     }
     return [];
   }
   if(user.rol==='maestro'){
     if(collection==='mensajes')return records.filter(x=>x.destinatarioUsuarioId===user.id);
-    if(['horarios','listas_asistencia','faltas','retardos','calificaciones'].includes(collection))return records.filter(x=>x.activo!==false&&x.maestroId===user.personaId);
+    if(['horarios','listas_asistencia','faltas','retardos','calificaciones'].includes(collection))return records.filter(x=>x.activo!==false&&(collection!=='horarios'||x.estado!=='borrador')&&x.maestroId===user.personaId);
     return [];
   }
   return [];
@@ -255,7 +255,7 @@ async function ensureDailyAttendanceLists(){
     }
     const existing=new Set(lists.filter(item=>item.fecha===date).map(item=>item.horarioId));
     const pending=[];
-    for(const schedule of schedules.filter(item=>item.activo!==false&&Number(item.diaSemana)===weekday&&(!item.desde||item.desde<=date)&&(!item.hasta||item.hasta>=date)&&activeTeachers.has(item.maestroId)&&activeGroups.has(item.grupoId))){
+    for(const schedule of schedules.filter(item=>item.activo!==false&&item.estado!=='borrador'&&Number(item.diaSemana)===weekday&&(!item.desde||item.desde<=date)&&(!item.hasta||item.hasta>=date)&&activeTeachers.has(item.maestroId)&&activeGroups.has(item.grupoId))){
       if(existing.has(schedule.id))continue;
       const group=activeGroups.get(schedule.grupoId),members=[...(membersByGroup.get(schedule.grupoId)?.values()??[])];
       pending.push({id:randomUUID(),horarioId:schedule.id,sesionId:schedule.sesionId??schedule.id,fecha:date,maestroId:schedule.maestroId,grupoId:schedule.grupoId,materiaId:schedule.materiaId,materiaNombre:subjectsById.get(schedule.materiaId)?.nombre??'',grupoNombre:group.nombre,estado:'abierta',generadaAutomaticamente:true,alumnos:members.map(student=>({alumnoId:student.id,nombreSnapshot:[student.nombres,student.apellidos].filter(Boolean).join(' '),estado:'pendiente'})),creadaEn:new Date().toISOString()});
@@ -648,7 +648,7 @@ const server = http.createServer(async (req, res) => {
         if(collection==='usuarios'){if(typeof candidate.nombre!=='string'||!candidate.nombre.trim()||typeof candidate.email!=='string'||!candidate.email.includes('@'))return json(res,400,{error:'Nombre y correo válido son obligatorios.'});candidate.nombre=candidate.nombre.trim();}
         if(collection==='horarios'){
           for(const [name,ref] of [['maestros',candidate.maestroId],['grupos',candidate.grupoId],['materias',candidate.materiaId]])if(!(await storage.read(name)).some(x=>x.id===ref))return json(res,400,{error:`La referencia ${name} no existe.`});
-          if((await storage.read('horarios')).some(x=>x.id!==id&&x.activo!==false&&Number(x.diaSemana)===Number(candidate.diaSemana)&&[x.maestroId===candidate.maestroId,x.grupoId===candidate.grupoId,Boolean(candidate.aula&&x.aula===candidate.aula)].some(Boolean)&&candidate.horaInicio<x.horaFin&&candidate.horaFin>x.horaInicio))return json(res,409,{error:'El horario se cruza con otra clase del mismo maestro, grupo o aula.'});candidate.diaSemana=Number(candidate.diaSemana);
+          if((await storage.read('horarios')).some(x=>x.id!==id&&x.activo!==false&&Number(x.diaSemana)===Number(candidate.diaSemana)&&[x.maestroId===candidate.maestroId,x.grupoId===candidate.grupoId,Boolean(candidate.aula&&x.aula===candidate.aula)].some(Boolean)&&candidate.horaInicio<x.horaFin&&candidate.horaFin>x.horaInicio))return json(res,409,{error:'El horario se cruza con otra clase del mismo maestro, grupo o aula.'});candidate.diaSemana=Number(candidate.diaSemana);if(candidate.estado==='borrador')candidate.observacionesConflicto=[];
         }
         if(['horarios','periodos_evaluacion'].includes(collection))await storage.backup(backupDir);
         const unique=({usuarios:['email'],alumnos:['matricula'],maestros:['numeroEmpleado'],especialidades:['clave'],materias:['clave']}[collection]??[]);const updated=await storage.update(collection,rows=>{if(collection==='especialidades'&&rows.some(row=>row.id!==id&&normalizeAreaName(row.nombre)===normalizeAreaName(candidate.nombre)))throw fail(409,'Ya existe un área con ese nombre, aunque cambien los acentos o las mayúsculas.');if(unique.some(key=>candidate[key]&&rows.some(row=>row.id!==id&&String(row[key]).toLowerCase()===String(candidate[key]).toLowerCase())))throw fail(409,'Ya existe otro registro con ese identificador.');return rows.map(row=>row.id===id?candidate:row);});await audit(user,'editar',`${collection}:${id}`);const edited=updated.find(x=>x.id===id);if(edited.passwordHash){const{passwordHash,...safe}=edited;return json(res,200,safe)}if(collection==='avisos_escolares'&&!old.publicado&&edited.publicado)return json(res,200,{...edited,notificacionesPush:await notifyPublishedAnnouncement(edited)});return json(res,200,edited);
@@ -664,6 +664,34 @@ const server = http.createServer(async (req, res) => {
         await audit(user,'cambiar_estado',`${collection}:${id}`);const item=updated.find(x=>x.id===id);if(item.passwordHash){const{passwordHash,...safe}=item;return json(res,200,safe)}if(collection==='avisos_escolares'&&item.publicado)return json(res,200,{...item,notificacionesPush:await notifyPublishedAnnouncement(item)});return json(res,200,item);
       }
       const match = url.pathname.match(/^\/api\/([^/]+)$/);
+      if(req.method==='POST'&&url.pathname==='/api/horarios/borrador'){
+        if(user.rol!=='direccion')return json(res,403,{error:'Solo Dirección puede crear borradores de horario.'});
+        const input=await body(req);if(!Array.isArray(input.horarios)||!input.horarios.length||input.horarios.length>150)return json(res,400,{error:'Agrega entre 1 y 150 bloques para guardar el borrador.'});
+        await storage.backup(backupDir);let saved=[];
+        await storage.transact(async read=>{
+          const [existing,teachers,groups,subjects]=await Promise.all(['horarios','maestros','grupos','materias'].map(read)),pending=[];
+          for(const item of input.horarios){validateFields('horarios',item);for(const [collection,id,rows] of [['maestros',item.maestroId,teachers],['grupos',item.grupoId,groups],['materias',item.materiaId,subjects]])if(!rows.some(row=>row.id===id&&row.activo!==false))throw fail(400,`Selecciona una referencia activa de ${collection}.`);pending.push({...item,id:randomUUID(),activo:true,estado:'borrador',creadoEn:new Date().toISOString(),actualizadoEn:new Date().toISOString()});}
+          const warnings=pending.map(()=>[]),all=[...existing.filter(item=>item.activo!==false),...pending];
+          const collision=(a,b)=>Number(a.diaSemana)===Number(b.diaSemana)&&a.horaInicio<b.horaFin&&a.horaFin>b.horaInicio;
+          for(let i=0;i<all.length;i++)for(let j=i+1;j<all.length;j++){const a=all[i],b=all[j];if(!collision(a,b))continue;const reasons=[];if(a.maestroId===b.maestroId)reasons.push('El maestro tiene otra clase en ese bloque.');if(a.grupoId===b.grupoId)reasons.push('El grupo ya tiene una clase en ese bloque.');if(a.aula&&b.aula&&a.aula===b.aula)reasons.push('El aula ya está ocupada en ese bloque.');if(reasons.length){const message=reasons.join(' ');if(i>=existing.length)warnings[i-existing.length].push(message);if(j>=existing.length)warnings[j-existing.length].push(message);}}
+          saved=pending.map((item,index)=>({...item,observacionesConflicto:[...new Set(warnings[index])]}));return[{collection:'horarios',upsert:saved}];
+        });
+        await audit(user,'guardar_borrador_horario',`${saved.length} bloques`);return json(res,201,{guardados:saved.length,conflictos:saved.flatMap(item=>item.observacionesConflicto.map(mensaje=>({horarioId:item.id,mensaje}))),horarios:saved});
+      }
+      if(req.method==='POST'&&url.pathname==='/api/horarios/publicar'){
+        if(user.rol!=='direccion')return json(res,403,{error:'Solo Dirección puede publicar horarios.'});
+        const input=await body(req),ids=[...new Set(Array.isArray(input.ids)?input.ids.filter(id=>typeof id==='string'):[])];if(!ids.length)return json(res,400,{error:'Selecciona al menos un bloque en borrador para publicar.'});let published=[];
+        await storage.transact(async read=>{
+          const [schedules,teachers,groups,subjects]=await Promise.all(['horarios','maestros','grupos','materias'].map(read)),selected=schedules.filter(item=>ids.includes(item.id)&&item.estado==='borrador'&&item.activo!==false);if(selected.length!==ids.length)throw fail(409,'Uno o más bloques ya no son borradores activos. Actualiza la página e inténtalo de nuevo.');
+          for(const item of selected)if(!teachers.some(row=>row.id===item.maestroId&&row.activo!==false)||!groups.some(row=>row.id===item.grupoId&&row.activo!==false)||!subjects.some(row=>row.id===item.materiaId&&row.activo!==false))throw fail(409,'Un maestro, grupo o materia del borrador ya no está activo. Edita el bloque y elige referencias activas antes de publicar.');
+          const collision=(a,b)=>Number(a.diaSemana)===Number(b.diaSemana)&&a.horaInicio<b.horaFin&&a.horaFin>b.horaInicio,conflicts=[];
+          for(let i=0;i<selected.length;i++)for(let j=0;j<schedules.length;j++){const a=selected[i],b=schedules[j];if(a.id===b.id||b.activo===false||b.estado==='borrador'&&!ids.includes(b.id)||!collision(a,b))continue;const reasons=[];if(a.maestroId===b.maestroId)reasons.push('maestro ocupado');if(a.grupoId===b.grupoId)reasons.push('grupo ocupado');if(a.aula&&b.aula&&a.aula===b.aula)reasons.push('aula ocupada');if(reasons.length)conflicts.push(`${a.horaInicio}–${a.horaFin}: ${reasons.join(', ')} (${b.grupoNombre??b.grupoId}).`);}
+          for(let i=0;i<selected.length;i++)for(let j=i+1;j<selected.length;j++){const a=selected[i],b=selected[j];if(!collision(a,b))continue;const reasons=[];if(a.maestroId===b.maestroId)reasons.push('maestro ocupado');if(a.grupoId===b.grupoId)reasons.push('grupo ocupado');if(a.aula&&b.aula&&a.aula===b.aula)reasons.push('aula ocupada');if(reasons.length)conflicts.push(`${a.horaInicio}–${a.horaFin}: ${reasons.join(', ')} entre bloques seleccionados.`);}
+          if(conflicts.length)throw fail(409,'No se publicaron los borradores. Corrige estos conflictos: '+[...new Set(conflicts)].join(' '));
+          const now=new Date().toISOString();published=selected.map(({observacionesConflicto,...item})=>({...item,estado:'publicado',publicadoEn:now,publicadoPor:user.id,actualizadoEn:now}));return[{collection:'horarios',upsert:published}];
+        });
+        await audit(user,'publicar_horarios',`${published.length} bloques`);await ensureDailyAttendanceLists();return json(res,200,{publicados:published.length,horarios:published});
+      }
       if(req.method==='GET'&&url.pathname==='/api/asistencias/tiempo-real'){
         if(user.rol!=='direccion')return json(res,403,{error:'Solo Dirección puede consultar las entradas en tiempo real.'});
         const jornadaId=url.searchParams.get('jornadaId');if(!jornadaId)return json(res,400,{error:'Selecciona una jornada.'});
