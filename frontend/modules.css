@@ -150,3 +150,5 @@ pre,code,button,table{max-width:100%;overflow-wrap:anywhere}
 @media(max-width:560px){.schedule-draft-row{align-items:flex-start;flex-direction:column}}
 
 .schedule-edit-button{display:block;margin:4px auto 0;padding:4px 8px;border:1px solid var(--line);border-radius:7px;background:#eef5f1;color:#17613f;font-size:11px;cursor:pointer}.schedule-edit-button:hover{background:#dceee3}@media print{body.printing-schedule .schedule-edit-button{display:none!important}}
+
+.family-attendance-list{display:grid;gap:10px}.family-attendance-card{display:grid;gap:7px;padding:15px 17px;border:1px solid #e2ebe4;border-radius:13px;background:linear-gradient(120deg,#fff 0%,#f9fcfa 100%);box-shadow:0 3px 12px #263c3007}.family-attendance-card strong{color:#2e4a3c;font-size:13px;line-height:1.45}.family-attendance-card p{margin:0;color:#718178;font-size:12px;line-height:1.4}
