@@ -148,3 +148,5 @@ pre,code,button,table{max-width:100%;overflow-wrap:anywhere}
 
 .schedule-draft-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px;border-radius:8px;background:#f4f7f5}.schedule-draft-row span{min-width:0;overflow-wrap:anywhere}
 @media(max-width:560px){.schedule-draft-row{align-items:flex-start;flex-direction:column}}
+
+.schedule-edit-button{display:block;margin:4px auto 0;padding:4px 8px;border:1px solid var(--line);border-radius:7px;background:#eef5f1;color:#17613f;font-size:11px;cursor:pointer}.schedule-edit-button:hover{background:#dceee3}@media print{body.printing-schedule .schedule-edit-button{display:none!important}}
