@@ -17,6 +17,7 @@ const root = path.resolve('frontend');
 const storage = await createStorage(env);
 const backupDir=path.resolve(env.BACKUP_DIR??'backups');
 const roles = ['direccion', 'maestro', 'alumno', 'tutor'];
+const customizableRoleOptions={alumno:new Set(['perfil','horarios','asistencias','faltas','retardos','permisos','calificaciones','boletas','mensajes','avisos_escolares']),tutor:new Set(['vincular_alumno','perfil','horarios','asistencias','faltas','retardos','justificaciones','permisos','calificaciones','boletas','mensajes','avisos_escolares']),maestro:new Set(['perfil','horarios','listas_asistencia','faltas','retardos','calificaciones','avisos_escolares'])};
 const loginFailures=new Map();
 const signupFailures=new Map();
 const attendanceFailures=new Map();
@@ -393,7 +394,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { token: createSession(user.id, secret), usuario: { id: user.id, nombre: user.nombre, email:user.email, rol: user.rol } });
     }
     if(req.method==='GET'&&url.pathname==='/api/identidad'){
-      const settings=(await storage.read('configuracion'))[0]??{};return json(res,200,{nombreInstitucion:settings.nombreInstitucion??'Genix-asis',numeroInstitucion:settings.numeroInstitucion??'',logoInstitucion:settings.logoInstitucion??'',estiloVisual:settings.estiloVisual??'institucional',coloresInstitucionales:settings.coloresInstitucionales??['#176b58','#dcefe5']});
+      const settings=(await storage.read('configuracion'))[0]??{},legacyStyles={institucional:'predeterminado',moderno:'basico',minimalista:'predeterminado'};return json(res,200,{nombreInstitucion:settings.nombreInstitucion??'Genix-asis',numeroInstitucion:settings.numeroInstitucion??'',logoInstitucion:settings.logoInstitucion??'',estiloVisual:legacyStyles[settings.estiloVisual]??settings.estiloVisual??'predeterminado',coloresInstitucionales:settings.coloresInstitucionales??['#176b58','#dcefe5'],formaComponentes:settings.formaComponentes??'',tamanoFuente:settings.tamanoFuente??'',coloresControlTotal:settings.coloresControlTotal??[],opcionesPorRol:settings.opcionesPorRol??{}});
     }
     if(req.method==='GET'&&url.pathname==='/api/identidad/logo'){
       const settings=(await storage.read('configuracion'))[0]??{};
@@ -565,12 +566,20 @@ const server = http.createServer(async (req, res) => {
         const previous=(await storage.read('configuracion'))[0]??{},setting={...previous,id:'configuracion-institucional',zonaHoraria:timeZone,horaResumenDiario:summary,retencionBackups:retention,escalaMin:scaleMin,escalaMax:scaleMax,actualizadoEn:new Date().toISOString(),actualizadoPor:user.id};await storage.update('configuracion',()=>[setting]);await audit(user,'actualizar_configuracion',setting.id);return json(res,200,setting);
       }
       if(req.method==='PUT'&&url.pathname==='/api/identidad'&&user.rol==='direccion'){
-        const input=await body(req,2_000_000),name=typeof input.nombreInstitucion==='string'?input.nombreInstitucion.trim():'',number=typeof input.numeroInstitucion==='string'?input.numeroInstitucion.trim():'',logo=typeof input.logoInstitucion==='string'?input.logoInstitucion:'',style=input.estiloVisual,colors=input.coloresInstitucionales;
+        const input=await body(req,2_000_000),name=typeof input.nombreInstitucion==='string'?input.nombreInstitucion.trim():'',number=typeof input.numeroInstitucion==='string'?input.numeroInstitucion.trim():'',logo=typeof input.logoInstitucion==='string'?input.logoInstitucion:'',legacyStyles={institucional:'predeterminado',moderno:'basico',minimalista:'predeterminado'},style=legacyStyles[input.estiloVisual]??input.estiloVisual,colors=input.coloresInstitucionales;
         if(!name||name.length>100||!number||number.length>30)return json(res,400,{error:'Escribe el nombre y el número de la institución.'});
         if(!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(logo)||logo.length>1_500_000)return json(res,400,{error:'Elige un logo PNG, JPG o WebP de hasta 1 MB.'});
-        if(!['institucional','moderno','minimalista'].includes(style))return json(res,400,{error:'Selecciona uno de los estilos disponibles.'});
+        if(!['predeterminado','basico','control_total'].includes(style))return json(res,400,{error:'Selecciona uno de los estilos disponibles.'});
         if(!Array.isArray(colors)||colors.length<2||colors.length>3||colors.some(color=>typeof color!=='string'||!/^#[0-9a-fA-F]{6}$/.test(color)))return json(res,400,{error:'Selecciona 2 o 3 colores válidos.'});
-        const previous=(await storage.read('configuracion'))[0]??{},setting={...previous,id:'configuracion-institucional',nombreInstitucion:name,numeroInstitucion:number,logoInstitucion:logo,estiloVisual:style,coloresInstitucionales:colors,actualizadoEn:new Date().toISOString(),actualizadoPor:user.id};await storage.update('configuracion',()=>[setting]);await audit(user,'personalizar_identidad',`${name} (${number}), estilo ${style}`);return json(res,200,{nombreInstitucion:name,numeroInstitucion:number,logoInstitucion:logo,estiloVisual:style,coloresInstitucionales:colors});
+        const shape=input.formaComponentes,fontSize=input.tamanoFuente,controlColors=input.coloresControlTotal,roleOptions=input.opcionesPorRol;
+        if(style==='control_total'){
+          if(!['angular','redondeada','suave'].includes(shape))return json(res,400,{error:'En Control total elige la forma de los componentes.'});
+          if(!['compacta','normal','grande'].includes(fontSize))return json(res,400,{error:'En Control total elige el tamaño de letra.'});
+          if(!Array.isArray(controlColors)||controlColors.length!==4||controlColors.some(color=>typeof color!=='string'||!/^#[0-9a-fA-F]{6}$/.test(color))||new Set(controlColors.map(color=>color.toLowerCase())).size!==4)return json(res,400,{error:'En Control total debes seleccionar cuatro colores válidos y distintos.'});
+          if(!roleOptions||typeof roleOptions!=='object'||Array.isArray(roleOptions))return json(res,400,{error:'Configura las opciones de cada tipo de cuenta.'});
+          for(const role of ['alumno','tutor','maestro'])if(!Array.isArray(roleOptions[role])||!roleOptions[role].length||roleOptions[role].some(option=>!customizableRoleOptions[role].has(option)))return json(res,400,{error:`Selecciona al menos una opción permitida para el perfil ${role}.`});
+        }
+        const previous=(await storage.read('configuracion'))[0]??{},setting={...previous,id:'configuracion-institucional',nombreInstitucion:name,numeroInstitucion:number,logoInstitucion:logo,estiloVisual:style,coloresInstitucionales:colors,formaComponentes:shape??previous.formaComponentes??'',tamanoFuente:fontSize??previous.tamanoFuente??'',coloresControlTotal:controlColors??previous.coloresControlTotal??[],opcionesPorRol:roleOptions??previous.opcionesPorRol??{},actualizadoEn:new Date().toISOString(),actualizadoPor:user.id};await storage.update('configuracion',()=>[setting]);await audit(user,'personalizar_identidad',`${name} (${number}), estilo ${style}`);return json(res,200,{nombreInstitucion:name,numeroInstitucion:number,logoInstitucion:logo,estiloVisual:style,coloresInstitucionales:colors,formaComponentes:setting.formaComponentes,tamanoFuente:setting.tamanoFuente,coloresControlTotal:setting.coloresControlTotal,opcionesPorRol:setting.opcionesPorRol});
       }
       if(req.method==='POST'&&url.pathname==='/api/backups'){
         if(user.rol!=='direccion')return json(res,403,{error:'Solo dirección puede crear copias.'});const directory=await storage.backup(backupDir);await storage.pruneBackups(backupDir,30);await audit(user,'crear_respaldo',path.basename(directory));return json(res,201,{id:path.basename(directory)});
