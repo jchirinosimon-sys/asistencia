@@ -392,6 +392,19 @@ const server = http.createServer(async (req, res) => {
       await auditLogin(email,user,'correcto');
       return json(res, 200, { token: createSession(user.id, secret), usuario: { id: user.id, nombre: user.nombre, email:user.email, rol: user.rol } });
     }
+    if(req.method==='GET'&&url.pathname==='/api/identidad'){
+      const settings=(await storage.read('configuracion'))[0]??{};return json(res,200,{nombreInstitucion:settings.nombreInstitucion??'Genix-asis',numeroInstitucion:settings.numeroInstitucion??'',logoInstitucion:settings.logoInstitucion??''});
+    }
+    if(req.method==='GET'&&url.pathname==='/api/identidad/logo'){
+      const settings=(await storage.read('configuracion'))[0]??{};
+      const match=String(settings.logoInstitucion??'').match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+=*)$/);
+      if(!match){res.writeHead(200,{...securityHeaders,'content-type':'image/png','cache-control':'no-store'});const fallback=await readFile(path.join(root,'icons/genix-app-192.png'));return res.end(fallback);}
+      const mime=match[1]==='jpeg'?'image/jpeg':`image/${match[1]}`;
+      res.writeHead(200,{...securityHeaders,'content-type':mime,'cache-control':'no-store'});return res.end(Buffer.from(match[2],'base64'));
+    }
+    if(req.method==='GET'&&url.pathname==='/api/manifest.webmanifest'){
+      const settings=(await storage.read('configuracion'))[0]??{},manifest=JSON.parse(await readFile(path.join(root,'manifest.webmanifest'),'utf8')),name=settings.nombreInstitucion||'Genix-asis',logoType=String(settings.logoInstitucion??'').match(/^data:image\/(png|jpeg|webp);base64,/)?.[1]??'png',iconType=logoType==='jpeg'?'image/jpeg':`image/${logoType}`;manifest.name=name;manifest.short_name=name;manifest.description=`${name}: plataforma escolar`;manifest.icons=manifest.icons.map(icon=>({...icon,src:'/api/identidad/logo',type:iconType}));return json(res,200,manifest,{'cache-control':'no-store'});
+    }
     const user = await currentUser(req);
     if (req.method.startsWith('GET') && url.pathname === '/api/auth/me') {
       if (!user) return json(res, 401, { error: 'Inicia sesión.' });
@@ -549,7 +562,13 @@ const server = http.createServer(async (req, res) => {
       if(req.method==='PUT'&&url.pathname==='/api/configuracion'&&user.rol==='direccion'){
         const input=await body(req),timeZone=input.zonaHoraria??'America/Guatemala';try{new Intl.DateTimeFormat('es',{timeZone}).format(new Date())}catch{return json(res,400,{error:'La zona horaria no es válida.'});}
         const summary=input.horaResumenDiario??'17:00',retention=Number(input.retencionBackups??30),scaleMin=Number(input.escalaMin??0),scaleMax=Number(input.escalaMax??100);if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(summary)||!Number.isInteger(retention)||retention<1||retention>365||!Number.isFinite(scaleMin)||!Number.isFinite(scaleMax)||scaleMin>=scaleMax)return json(res,400,{error:'Hora, retención (1 a 365 días) o escala de calificaciones inválida.'});
-        const setting={id:'configuracion-institucional',zonaHoraria:timeZone,horaResumenDiario:summary,retencionBackups:retention,escalaMin:scaleMin,escalaMax:scaleMax,actualizadoEn:new Date().toISOString(),actualizadoPor:user.id};await storage.update('configuracion',()=>[setting]);await audit(user,'actualizar_configuracion',setting.id);return json(res,200,setting);
+        const previous=(await storage.read('configuracion'))[0]??{},setting={...previous,id:'configuracion-institucional',zonaHoraria:timeZone,horaResumenDiario:summary,retencionBackups:retention,escalaMin:scaleMin,escalaMax:scaleMax,actualizadoEn:new Date().toISOString(),actualizadoPor:user.id};await storage.update('configuracion',()=>[setting]);await audit(user,'actualizar_configuracion',setting.id);return json(res,200,setting);
+      }
+      if(req.method==='PUT'&&url.pathname==='/api/identidad'&&user.rol==='direccion'){
+        const input=await body(req,2_000_000),name=typeof input.nombreInstitucion==='string'?input.nombreInstitucion.trim():'',number=typeof input.numeroInstitucion==='string'?input.numeroInstitucion.trim():'',logo=typeof input.logoInstitucion==='string'?input.logoInstitucion:'';
+        if(!name||name.length>100||!number||number.length>30)return json(res,400,{error:'Escribe el nombre y el número de la institución.'});
+        if(!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(logo)||logo.length>1_500_000)return json(res,400,{error:'Elige un logo PNG, JPG o WebP de hasta 1 MB.'});
+        const previous=(await storage.read('configuracion'))[0]??{},setting={...previous,id:'configuracion-institucional',nombreInstitucion:name,numeroInstitucion:number,logoInstitucion:logo,actualizadoEn:new Date().toISOString(),actualizadoPor:user.id};await storage.update('configuracion',()=>[setting]);await audit(user,'personalizar_identidad',`${name} (${number})`);return json(res,200,{nombreInstitucion:name,numeroInstitucion:number,logoInstitucion:logo});
       }
       if(req.method==='POST'&&url.pathname==='/api/backups'){
         if(user.rol!=='direccion')return json(res,403,{error:'Solo dirección puede crear copias.'});const directory=await storage.backup(backupDir);await storage.pruneBackups(backupDir,30);await audit(user,'crear_respaldo',path.basename(directory));return json(res,201,{id:path.basename(directory)});

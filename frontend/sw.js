@@ -1,4 +1,4 @@
-const CACHE_NAME = 'genix-asis-shell-v14';
+const CACHE_NAME = 'genix-asis-shell-v15';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -8,7 +8,7 @@ const APP_SHELL = [
   '/app.js',
   '/qr.js',
   '/pwa.js',
-  '/manifest.webmanifest?brand=genix-asis-v2',
+  '/api/manifest.webmanifest',
   '/icons/genix-app-192.png',
   '/icons/genix-app-512.png',
   '/icons/logo.svg',
@@ -35,8 +35,8 @@ self.addEventListener('push', event => {
   const url = typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/';
   event.waitUntil(self.registration.showNotification(data.title ?? 'Genix-asis', {
     body: data.body ?? 'Tienes un mensaje nuevo.',
-    icon: '/icons/genix-app-192.png',
-    badge: '/icons/genix-app-192.png',
+    icon: data.icon ?? '/icons/genix-app-192.png',
+    badge: data.badge ?? '/icons/genix-app-192.png',
     data: { url },
     tag: 'genix-asis-' + String(data.id ?? Date.now())
   }));

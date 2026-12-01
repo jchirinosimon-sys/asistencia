@@ -16,9 +16,12 @@ export async function sendPushNotifications(storage, userIds, message, env = pro
   }
 
   const tipo = message.tipo === 'aviso' ? 'aviso' : message.tipo === 'prueba' ? 'prueba' : message.tipo === 'llegada' ? 'llegada' : message.tipo === 'salida' ? 'salida' : message.tipo === 'sin_entrada' ? 'sin_entrada' : message.tipo === 'falta' ? 'falta' : message.tipo === 'recordatorio_horario' ? 'recordatorio_horario' : 'mensaje';
+  const institution=(await storage.read('configuracion'))[0]?.nombreInstitucion||'Genix-asis';
   const payload = JSON.stringify({
-    title: tipo === 'aviso' ? 'Genix-asis · Aviso escolar' : tipo === 'prueba' ? 'Genix-asis · Prueba' : tipo === 'llegada' ? 'Genix-asis · Llegada a la escuela' : tipo === 'salida' ? 'Genix-asis · Salida de la escuela' : tipo === 'sin_entrada' ? 'Genix-asis · Asistencia pendiente' : tipo === 'falta' ? 'Genix-asis · Falta registrada' : tipo === 'recordatorio_horario' ? 'Genix-asis · Recordatorio de clase' : 'Genix-asis · Nuevo mensaje',
+    title: `${institution} · ${tipo === 'aviso' ? 'Aviso escolar' : tipo === 'prueba' ? 'Prueba' : tipo === 'llegada' ? 'Llegada a la escuela' : tipo === 'salida' ? 'Salida de la escuela' : tipo === 'sin_entrada' ? 'Asistencia pendiente' : tipo === 'falta' ? 'Falta registrada' : tipo === 'recordatorio_horario' ? 'Recordatorio de clase' : 'Nuevo mensaje'}`,
     body: message.detalle ?? message.asunto,
+    icon:'/api/identidad/logo',
+    badge:'/api/identidad/logo',
     url: tipo === 'aviso' ? '/?aviso=' + encodeURIComponent(message.id) : '/?mensaje=' + encodeURIComponent(message.id)
   });
 
